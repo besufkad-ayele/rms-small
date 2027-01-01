@@ -10,10 +10,18 @@ import {
   ImagePlus,
   Plus,
   Printer,
+  ShieldCheck,
+  Smartphone,
   X,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { BankTransactionsPanel } from "@/components/finance/BankTransactionsPanel";
 import { ThermalReceipt } from "@/components/order/ThermalReceipt";
+import {
+  claimBankTransaction,
+  listBankTransactions,
+  subscribeBankTransactions,
+} from "@/lib/bank-transactions";
 import {
   attachOrderPaymentProof,
   isOrderPaid,
@@ -64,6 +72,9 @@ export function CashierOrderBoard({
   const waiterView = !cashierOps;
   const [orders, setOrders] = useState<CloudSaleOrder[]>([]);
   const [filter, setFilter] = useState<FilterMode>(owner ? "today" : "open");
+  const [showBankSms, setShowBankSms] = useState(false);
+  const [pendingSmsCount, setPendingSmsCount] = useState(0);
+  const [smsNotice, setSmsNotice] = useState<string | null>(null);
   const queuedLocalSales =
     useLiveQuery(() => listQueuedLocalSales(orgId), [orgId], NO_QUEUED_SALES) ??
     NO_QUEUED_SALES;
@@ -266,6 +277,7 @@ export function CashierOrderBoard({
           };
     setBusyId(order.id);
     setError(null);
+    setSmsNotice(null);
     try {
       let paymentProofUrl: string | null = order.payment_proof_url || null;
       if (draft.method !== "cash" && proofFile) {
@@ -288,6 +300,57 @@ export function CashierOrderBoard({
       setBusyId(null);
     }
   }
+
+  /** Verify reference ID against incoming bank SMS and mark paid atomically. */
+  async function verifySmsPayment(order: CloudSaleOrder) {
+    if (!tenant) return;
+    const draft =
+      payDraft?.orderId === order.id
+        ? payDraft
+        : {
+            orderId: order.id,
+            method: order.payment_method || "cash",
+            reference: order.payment_reference || "",
+          };
+    const ref = draft.reference.trim();
+    if (!ref) {
+      setError("Enter the bank Reference / Transaction ID first.");
+      return;
+    }
+    setBusyId(order.id);
+    setError(null);
+    setSmsNotice(null);
+    try {
+      const res = await claimBankTransaction({
+        orgId,
+        orderId: order.id,
+        transactionId: ref,
+        claimedBy: tenant.profile.full_name,
+        matchMethod: "reference",
+      });
+      setSmsNotice(
+        `Verified ${res.transaction.transaction_id} (${formatMoney(Number(res.transaction.amount))}) — ${order.receipt_number} marked paid.`,
+      );
+      setPayDraft(null);
+      clearProof();
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "SMS verification failed");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  useEffect(() => {
+    if (!cashierOps) return;
+    return subscribeBankTransactions(orgId, () => {
+      void listBankTransactions(orgId, { status: "unclaimed", limit: 100 })
+        .then((rows) => setPendingSmsCount(rows.length))
+        .catch(() => {
+          // Table may not exist until migration is applied.
+        });
+    });
+  }, [cashierOps, orgId]);
 
   async function requestCancel(order: CloudSaleOrder) {
     if (!canRequestCancel(order)) {
@@ -382,6 +445,33 @@ export function CashierOrderBoard({
               {f.label}
             </button>
           ))}
+          {cashierOps ? (
+            <button
+              type="button"
+              onClick={() => setShowBankSms((v) => !v)}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition",
+                showBankSms
+                  ? "border-teal bg-teal text-white"
+                  : pendingSmsCount > 0
+                    ? "border-gold/60 bg-gold/20 text-ink"
+                    : "border-ink/10 bg-white text-ink/75",
+              )}
+            >
+              <Smartphone className="h-3.5 w-3.5" />
+              Bank SMS
+              {pendingSmsCount > 0 ? (
+                <span
+                  className={cn(
+                    "rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none",
+                    showBankSms ? "bg-white text-teal" : "bg-ink text-stone",
+                  )}
+                >
+                  {pendingSmsCount}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => void reload()}
@@ -391,6 +481,21 @@ export function CashierOrderBoard({
           </button>
         </div>
       </div>
+
+      {smsNotice ? (
+        <p className="rounded-xl bg-teal/15 px-3 py-2 text-xs font-medium text-teal">
+          {smsNotice}
+        </p>
+      ) : null}
+
+      {cashierOps && showBankSms ? (
+        <BankTransactionsPanel
+          compact
+          onOrderPaid={() => {
+            void reload();
+          }}
+        />
+      ) : null}
       {error ? (
         <p className="rounded-xl bg-coral/15 px-3 py-2 text-sm text-coral">
           {error}
@@ -429,6 +534,7 @@ export function CashierOrderBoard({
                 onProofPicked={onProofPicked}
                 onClearProof={clearProof}
                 onMarkPaid={() => void acceptPayment(selected)}
+                onVerifySms={() => void verifySmsPayment(selected)}
                 onPrint={() => startPrint(selected)}
                 onComplete={() => void markCompleted(selected)}
                 onCancel={() => void requestCancel(selected)}
@@ -535,6 +641,7 @@ function OrderDetailPanel({
   onProofPicked,
   onClearProof,
   onMarkPaid,
+  onVerifySms,
   onPrint,
   onComplete,
   onCancel,
@@ -552,6 +659,7 @@ function OrderDetailPanel({
   onProofPicked: (file: File | null) => void;
   onClearProof: () => void;
   onMarkPaid: () => void;
+  onVerifySms: () => void;
   onPrint: () => void;
   onComplete: () => void;
   onCancel: () => void;
@@ -838,6 +946,17 @@ function OrderDetailPanel({
                 </div>
               ) : null}
             </>
+          ) : null}
+          {safeMethod !== "cash" && reference.trim().length > 0 ? (
+            <button
+              type="button"
+              disabled={busy || syncPending}
+              onClick={onVerifySms}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-teal/40 bg-white px-3 py-2.5 text-xs font-semibold text-teal hover:bg-teal/5 disabled:opacity-50"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Verify SMS & mark paid
+            </button>
           ) : null}
           <button
             type="button"

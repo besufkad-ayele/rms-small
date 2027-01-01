@@ -8,6 +8,7 @@ import {
   LayoutList,
   ListOrdered,
   Receipt,
+  Smartphone,
   Wallet,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -20,6 +21,7 @@ import {
   getSpendDashboard,
   type SpendDashboard,
 } from "@/lib/cloud-bills";
+import { BankTransactionsPanel } from "@/components/finance/BankTransactionsPanel";
 import { PaidBillsPanel } from "@/components/finance/PaidBillsPanel";
 import { DailySalesPanel } from "@/components/finance/DailySalesPanel";
 import { ReceiptDesigner } from "@/components/finance/ReceiptDesigner";
@@ -50,7 +52,7 @@ const PERIODS: { id: ReportPeriod; label: string }[] = [
 ];
 
 type ViewMode = "orders" | "items";
-type MainTab = "overall" | "daily" | "finance" | "spend" | "receipt";
+type MainTab = "overall" | "daily" | "finance" | "sms" | "spend" | "receipt";
 type PayKindFilter = "all" | PaymentKind;
 
 const PAY_KIND_FILTERS: { id: PayKindFilter; label: string }[] = [
@@ -65,6 +67,7 @@ const TABS: { id: MainTab; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "overall", label: "Overall", icon: LayoutDashboard },
   { id: "daily", label: "Daily", icon: CalendarDays },
   { id: "finance", label: "Finance", icon: ListOrdered },
+  { id: "sms", label: "Bank SMS", icon: Smartphone },
   { id: "spend", label: "Spend", icon: Wallet },
   { id: "receipt", label: "Receipt & tax", icon: Receipt },
 ];
@@ -897,6 +900,10 @@ export function FinanceDashboardPanel() {
 
           <PaidBillsPanel orgId={orgId} onChanged={() => void reload()} />
         </>
+      ) : null}
+
+      {tab === "sms" ? (
+        <BankTransactionsPanel onOrderPaid={() => void reload()} />
       ) : null}
 
       {tab === "receipt" ? (

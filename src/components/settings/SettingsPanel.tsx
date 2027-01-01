@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { BillingPanel } from "@/components/billing/BillingPanel";
+import { BankSmsWebhookSettings } from "@/components/settings/BankSmsWebhookSettings";
 import { useI18n } from "@/components/i18n/LocaleProvider";
 import { useTheme } from "@/components/theme/ThemeProvider";
 import { LOCALES } from "@/lib/i18n";
@@ -90,7 +91,12 @@ export function SettingsPanel() {
 
       {tab === "appearance" ? <AppearanceSettings /> : null}
       {tab === "profile" ? <ProfileSettings /> : null}
-      {tab === "payments" && owner ? <PaymentMethodsSettings /> : null}
+      {tab === "payments" && owner ? (
+        <div className="space-y-4">
+          <PaymentMethodsSettings />
+          <BankSmsWebhookSettings />
+        </div>
+      ) : null}
       {tab === "business" && owner ? <BusinessSettings /> : null}
       {tab === "billing" && owner ? <BillingPanel /> : null}
     </div>
